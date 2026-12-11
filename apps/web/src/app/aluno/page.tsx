@@ -55,6 +55,13 @@ export default function AlunoPage() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  function showFeedback(msg: string) {
+    setFeedback(msg);
+    setTimeout(() => {
+      setFeedback((cur) => (cur === msg ? null : cur));
+    }, 3500);
+  }
+
   async function loadState() {
     try {
       const data = await apiFetch<{
@@ -113,7 +120,7 @@ export default function AlunoPage() {
         body: JSON.stringify({ slotId: selectedSlot }),
       });
       await loadState();
-      setFeedback("Vaga confirmada! Estação #02 reservada.");
+      showFeedback("Vaga confirmada! Estação #02 reservada.");
       setStep("configurar");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao agendar");
@@ -135,7 +142,7 @@ export default function AlunoPage() {
           roundMinutes: 3,
         }),
       });
-      setFeedback("Parâmetros enviados! Dirija-se ao Totem da Estação #02.");
+      showFeedback("Parâmetros enviados! Dirija-se ao Totem da Estação #02.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao iniciar");
     }
@@ -145,7 +152,7 @@ export default function AlunoPage() {
     setCombo("Combo 05 — Muay Thai Avançado + Cotovelada");
     setSpeed(85);
     setRounds(3);
-    setFeedback("Combo 05 (velocidade 85%) aplicado nos parâmetros!");
+    showFeedback("Combo 05 (velocidade 85%) aplicado nos parâmetros!");
     setStep("configurar");
   }
 
@@ -180,8 +187,16 @@ export default function AlunoPage() {
             </div>
           )}
           {feedback && (
-            <div className="p-3 rounded-xl bg-[#111111] text-white text-xs font-semibold">
-              {feedback}
+            <div className="p-3 rounded-xl bg-[#111111] text-white text-xs font-semibold flex items-center justify-between gap-2">
+              <span>{feedback}</span>
+              <button
+                type="button"
+                onClick={() => setFeedback(null)}
+                className="text-neutral-400 hover:text-white cursor-pointer"
+                aria-label="Fechar aviso"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
@@ -490,6 +505,8 @@ export default function AlunoPage() {
               key={id}
               type="button"
               onClick={() => {
+                setFeedback(null);
+                setError(null);
                 setStep(id);
                 if (id === "evolucao" || id === "agendar") loadState();
               }}
