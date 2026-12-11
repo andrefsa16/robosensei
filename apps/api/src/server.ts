@@ -3,7 +3,7 @@ import express from "express";
 import cors from "cors";
 import { WebSocketServer, WebSocket } from "ws";
 import { db, saveDb } from "./store.js";
-import type { TrainingSession } from "./types.js";
+import type { StationStatus, TrainingSession } from "./types.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 
@@ -31,6 +31,8 @@ wss.on("connection", (ws) => {
         activeSession: db.activeSession,
         stations: db.stations,
         alerts: db.alerts,
+        slots: db.slots,
+        students: db.students,
       },
     })
   );
@@ -67,24 +69,110 @@ app.post("/api/bookings", (req, res) => {
     return;
   }
   if (slot.enrolled >= slot.capacity) {
-    res.status(409).json({ error: "Turma lotada (limite máximo de 12 alunos atingido)." });
+    res.status(409).json({ error: `Turma lotada (limite máximo de ${slot.capacity} alunos atingido).` });
     return;
   }
   slot.enrolled += 1;
   saveDb();
-  broadcast("SLOT_UPDATED", slot);
+  broadcast("SLOT_UPDATED", { slot, slots: db.slots });
   res.json({ ok: true, slot });
+});
+
+// Ajustar turma (capacidade / vagas) no painel do professor
+app.patch("/api/slots/:id", (req, res) => {
+  const slot = db.slots.find((s) => s.id === req.params.id);
+  if (!slot) {
+    res.status(404).json({ error: "Turma não encontrada." });
+    return;
+  }
+  const { enrolled, capacity } = req.body as { enrolled?: number; capacity?: number };
+  if (typeof capacity === "number" && capacity >= 4 && capacity <= 20) {
+    slot.capacity = capacity;
+    if (slot.enrolled > slot.capacity) slot.enrolled = slot.capacity;
+  }
+  if (typeof enrolled === "number" && enrolled >= 0 && enrolled <= slot.capacity) {
+    slot.enrolled = enrolled;
+  }
+  saveDb();
+  broadcast("SLOT_UPDATED", { slot, slots: db.slots });
+  res.json({ slot, slots: db.slots });
+});
+
+// Atualizar status de estacao (liberar manutencao / bloquear)
+app.post("/api/stations/:id/status", (req, res) => {
+  const station = db.stations.find((s) => s.id === req.params.id);
+  if (!station) {
+    res.status(404).json({ error: "Estação não encontrada." });
+    return;
+  }
+  const { status, resetCycles } = req.body as { status: StationStatus; resetCycles?: boolean };
+  station.status = status;
+  if (resetCycles) {
+    station.cycles = 0;
+  }
+  if (status === "AVAILABLE") {
+    station.studentName = undefined;
+    station.comboName = undefined;
+    station.precision = undefined;
+    const hwAlert = db.alerts.find((a) => a.stationId === station.id && !a.resolved);
+    if (hwAlert) hwAlert.resolved = true;
+  } else if (status === "MAINTENANCE") {
+    station.studentName = undefined;
+    station.comboName = "Contingência: dupla manual";
+  }
+  saveDb();
+  broadcast("STATIONS_UPDATED", { stations: db.stations, alerts: db.alerts });
+  res.json({ station, stations: db.stations, alerts: db.alerts });
+});
+
+// Salvar orientacao pedagogica do aluno
+app.post("/api/students/:id/guidance", (req, res) => {
+  const student = db.students.find((s) => s.id === req.params.id);
+  if (!student) {
+    res.status(404).json({ error: "Aluno não encontrado." });
+    return;
+  }
+  const { note } = req.body as { note?: string };
+  if (!note || !note.trim()) {
+    res.status(400).json({ error: "Informe uma orientação." });
+    return;
+  }
+  student.guidanceNotes.unshift({
+    id: `gn-${Date.now()}`,
+    note: note.trim(),
+    createdAt: new Date().toISOString(),
+  });
+  const retAlert = db.alerts.find((a) => a.studentId === student.id && !a.resolved);
+  if (retAlert) retAlert.resolved = true;
+
+  saveDb();
+  broadcast("STUDENTS_UPDATED", { students: db.students, alerts: db.alerts });
+  res.json({ student, students: db.students, alerts: db.alerts });
+});
+
+// Certificar ou remover certificacao de segurador manual
+app.post("/api/students/:id/holder", (req, res) => {
+  const student = db.students.find((s) => s.id === req.params.id);
+  if (!student) {
+    res.status(404).json({ error: "Aluno não encontrado." });
+    return;
+  }
+  const { isCertifiedHolder } = req.body as { isCertifiedHolder: boolean };
+  student.isCertifiedHolder = Boolean(isCertifiedHolder);
+  saveDb();
+  broadcast("STUDENTS_UPDATED", { students: db.students, alerts: db.alerts });
+  res.json({ student, students: db.students });
 });
 
 // Iniciar sessao na estacao
 app.post("/api/sessions/start", (req, res) => {
   const { studentId, stationId, combo, speedPct, rounds, roundMinutes } = req.body as {
-    studentId: string;
+    studentId?: string;
     stationId?: string;
-    combo: string;
-    speedPct: number;
-    rounds: number;
-    roundMinutes: number;
+    combo?: string;
+    speedPct?: number;
+    rounds?: number;
+    roundMinutes?: number;
   };
 
   const student = db.students.find((s) => s.id === studentId) ?? db.students[0];
@@ -96,15 +184,16 @@ app.post("/api/sessions/start", (req, res) => {
     return;
   }
 
+  const chosenCombo = combo ?? "Combo 04 — Jab, Direto, Cruzado + Esquiva";
   const session: TrainingSession = {
     id: `S-${Math.floor(420 + Math.random() * 500)}`,
     studentId: student.id,
     studentName: student.name,
     stationId: station.id,
-    combo,
-    speedPct,
-    rounds,
-    roundMinutes,
+    combo: chosenCombo,
+    speedPct: speedPct ?? 75,
+    rounds: rounds ?? 3,
+    roundMinutes: roundMinutes ?? 3,
     avgForceN: 420,
     avgResponseMs: 270,
     totalStrikes: 0,
@@ -114,8 +203,9 @@ app.post("/api/sessions/start", (req, res) => {
   };
 
   station.status = "IN_TRAINING";
-  station.studentName = student.name.split(" ")[0] + " " + (student.name.split(" ")[1]?.[0] ?? "") + ".";
-  station.comboName = combo.split("—")[0].trim();
+  station.studentName =
+    student.name.split(" ")[0] + " " + (student.name.split(" ")[1]?.[0] ?? "") + ".";
+  station.comboName = chosenCombo.split("—")[0].trim();
   station.precision = session.precisionPct;
 
   db.activeSession = session;
@@ -199,13 +289,19 @@ app.post("/api/sessions/control", (req, res) => {
     if (station) {
       station.status = action === "EMERGENCY_STOP" ? "MAINTENANCE" : "AVAILABLE";
       station.studentName = undefined;
-      station.comboName = undefined;
+      station.comboName =
+        action === "EMERGENCY_STOP" ? "Parada de emergência acionada" : undefined;
     }
   }
 
   saveDb();
-  broadcast("SESSION_CONTROLLED", { action, session, stations: db.stations });
-  res.json({ session, stations: db.stations });
+  broadcast("SESSION_CONTROLLED", {
+    action,
+    session,
+    stations: db.stations,
+    students: db.students,
+  });
+  res.json({ session, stations: db.stations, students: db.students });
 });
 
 // Resolver alerta no painel do professor
@@ -217,8 +313,8 @@ app.post("/api/alerts/:id/resolve", (req, res) => {
   }
   alert.resolved = true;
   saveDb();
-  broadcast("ALERT_RESOLVED", alert);
-  res.json({ alert });
+  broadcast("ALERT_RESOLVED", { alert, alerts: db.alerts });
+  res.json({ alert, alerts: db.alerts });
 });
 
 server.listen(PORT, () => {

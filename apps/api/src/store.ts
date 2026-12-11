@@ -17,6 +17,14 @@ const initialData: DatabaseState = {
       weeklyFrequency: 4,
       avgPrecision: 91,
       history: [74, 78, 81, 84, 86, 91],
+      isCertifiedHolder: true,
+      guidanceNotes: [
+        {
+          id: "gn-1",
+          note: "Excelente evolução nos cruzados de esquerda. Liberado para Combo 05.",
+          createdAt: "2026-12-10T19:40:00.000Z",
+        },
+      ],
     },
     {
       id: "stu-mariana",
@@ -28,6 +36,8 @@ const initialData: DatabaseState = {
       weeklyFrequency: 1,
       avgPrecision: 64,
       history: [70, 68, 66, 65, 64, 64],
+      isCertifiedHolder: false,
+      guidanceNotes: [],
     },
     {
       id: "stu-lucas",
@@ -39,6 +49,8 @@ const initialData: DatabaseState = {
       weeklyFrequency: 3,
       avgPrecision: 76,
       history: [68, 70, 72, 74, 75, 76],
+      isCertifiedHolder: true,
+      guidanceNotes: [],
     },
   ],
   slots: [
@@ -154,7 +166,14 @@ function loadDb(): DatabaseState {
     return structuredClone(initialData);
   }
   const raw = fs.readFileSync(DB_FILE, "utf-8");
-  return JSON.parse(raw) as DatabaseState;
+  const parsed = JSON.parse(raw) as DatabaseState;
+  // Garante campos novos em db.json existente
+  parsed.students = parsed.students.map((s) => ({
+    ...s,
+    isCertifiedHolder: s.isCertifiedHolder ?? false,
+    guidanceNotes: s.guidanceNotes ?? [],
+  }));
+  return parsed;
 }
 
 export const db: DatabaseState = loadDb();

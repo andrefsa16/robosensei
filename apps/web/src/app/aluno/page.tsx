@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { QrCode, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 
 interface Student {
@@ -26,49 +27,81 @@ interface ClassSlot {
   notes?: string;
 }
 
+interface TrainingSession {
+  id: string;
+  studentId: string;
+  combo: string;
+  avgForceN: number;
+  avgResponseMs: number;
+  totalStrikes: number;
+  precisionPct: number;
+  status: string;
+}
+
 type Step = "login" | "agendar" | "configurar" | "evolucao";
 
 export default function AlunoPage() {
   const [step, setStep] = useState<Step>("login");
   const [email, setEmail] = useState("andre.fernandes@ct-luta.com.br");
   const [student, setStudent] = useState<Student | null>(null);
+  const [allStudents, setAllStudents] = useState<Student[]>([]);
   const [slots, setSlots] = useState<ClassSlot[]>([]);
+  const [lastCompleted, setLastCompleted] = useState<TrainingSession | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<string>("slot-1930");
   const [combo, setCombo] = useState("Combo 04 — Jab, Direto, Cruzado + Esquiva");
   const [speed, setSpeed] = useState(75);
   const [rounds, setRounds] = useState(3);
+  const [qrOpen, setQrOpen] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadSlots() {
+  async function loadState() {
     try {
-      const data = await apiFetch<{ slots: ClassSlot[]; students: Student[] }>("/api/state");
+      const data = await apiFetch<{
+        slots: ClassSlot[];
+        students: Student[];
+        completedSessions: TrainingSession[];
+      }>("/api/state");
       setSlots(data.slots);
+      setAllStudents(data.students);
       if (!student && data.students.length > 0) {
         setStudent(data.students[0]);
+      } else if (student) {
+        const updated = data.students.find((s) => s.id === student.id);
+        if (updated) setStudent(updated);
+      }
+      if (data.completedSessions.length > 0) {
+        setLastCompleted(data.completedSessions[0]);
       }
     } catch {
-      // API pode estar offline durante preview
+      // ignore
     }
   }
 
   useEffect(() => {
-    loadSlots();
+    loadState();
   }, []);
 
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
+  async function loginWithEmail(targetEmail: string) {
     setError(null);
+    setFeedback(null);
     try {
       const res = await apiFetch<{ student: Student }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email: targetEmail }),
       });
       setStudent(res.student);
+      setEmail(res.student.email);
+      setQrOpen(false);
       setStep("agendar");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao entrar");
     }
+  }
+
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+    await loginWithEmail(email);
   }
 
   async function handleBook() {
@@ -79,7 +112,7 @@ export default function AlunoPage() {
         method: "POST",
         body: JSON.stringify({ slotId: selectedSlot }),
       });
-      await loadSlots();
+      await loadState();
       setFeedback("Vaga confirmada! Estação #02 reservada.");
       setStep("configurar");
     } catch (err) {
@@ -108,15 +141,23 @@ export default function AlunoPage() {
     }
   }
 
+  function applyCombo05() {
+    setCombo("Combo 05 — Muay Thai Avançado + Cotovelada");
+    setSpeed(85);
+    setRounds(3);
+    setFeedback("Combo 05 (velocidade 85%) aplicado nos parâmetros!");
+    setStep("configurar");
+  }
+
   const history = student?.history ?? [74, 78, 81, 84, 86, 91];
 
   return (
     <div className="min-h-screen bg-[#f5f5f5] flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-[390px] bg-white border border-neutral-200 rounded-[32px] shadow-xl overflow-hidden flex flex-col min-h-[720px]">
+      <div className="w-full max-w-[390px] bg-white border border-neutral-200 rounded-[32px] shadow-xl overflow-hidden flex flex-col min-h-[730px] relative">
         {/* Header */}
         <header className="px-5 pt-5 pb-3 border-b border-neutral-200 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#dc2626] text-white font-black text-xs flex items-center justify-center">
+            <div className="w-8 h-8 rounded-lg bg-[#dc2626] text-white font-extrabold text-xs flex items-center justify-center">
               RS
             </div>
             <div>
@@ -132,22 +173,22 @@ export default function AlunoPage() {
         </header>
 
         {/* Body */}
-        <div className="flex-1 p-5 flex flex-col gap-4">
+        <div className="flex-1 p-5 flex flex-col gap-4 overflow-y-auto">
           {error && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-[#dc2626]">
               {error}
             </div>
           )}
           {feedback && (
-            <div className="p-3 rounded-xl bg-neutral-900 text-white text-xs font-semibold">
+            <div className="p-3 rounded-xl bg-[#111111] text-white text-xs font-semibold">
               {feedback}
             </div>
           )}
 
           {step === "login" && (
             <form onSubmit={handleLogin} className="flex flex-col gap-4 flex-1 justify-center">
-              <div className="text-center mb-2">
-                <div className="w-14 h-14 rounded-2xl bg-[#dc2626] text-white font-black text-xl flex items-center justify-center mx-auto mb-3">
+              <div className="text-center mb-1">
+                <div className="w-14 h-14 rounded-2xl bg-[#dc2626] text-white font-extrabold text-xl flex items-center justify-center mx-auto mb-3">
                   RS
                 </div>
                 <h2 className="text-xl font-extrabold text-[#111111]">Bem-vindo ao Tatame</h2>
@@ -179,6 +220,21 @@ export default function AlunoPage() {
               >
                 Entrar no App
               </button>
+
+              <div className="flex items-center gap-3 text-[11px] text-neutral-400">
+                <div className="flex-1 h-px bg-neutral-200" />
+                <span>ou</span>
+                <div className="flex-1 h-px bg-neutral-200" />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setQrOpen(true)}
+                className="w-full py-3 rounded-xl border border-neutral-300 text-[#111111] font-bold text-xs flex items-center justify-center gap-2 hover:border-[#111111] transition cursor-pointer"
+              >
+                <QrCode className="w-4 h-4" />
+                Ler QR Code no Totem
+              </button>
             </form>
           )}
 
@@ -186,7 +242,7 @@ export default function AlunoPage() {
             <div className="flex flex-col gap-3 flex-1">
               <div>
                 <h2 className="text-lg font-extrabold text-[#111111]">Agendar Sessão</h2>
-                <p className="text-xs text-neutral-500">Turmas com limite de 12 alunos</p>
+                <p className="text-xs text-neutral-500">Turmas com limite configurável</p>
               </div>
 
               {slots.map((slot) => {
@@ -324,17 +380,53 @@ export default function AlunoPage() {
           )}
 
           {step === "evolucao" && (
-            <div className="flex flex-col gap-4 flex-1">
-              <div>
-                <h2 className="text-lg font-extrabold text-[#111111]">Sua Evolução</h2>
-                <p className="text-xs text-neutral-500">Últimas 6 sessões registradas</p>
+            <div className="flex flex-col gap-3.5 flex-1">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#111111]">Sua Evolução</h2>
+                  <p className="text-xs text-neutral-500">Últimas 6 sessões registradas</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadState}
+                  className="text-[11px] font-bold text-[#dc2626] cursor-pointer"
+                >
+                  Atualizar
+                </button>
               </div>
+
+              {lastCompleted && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-3">
+                    <div className="text-[10px] font-bold uppercase text-neutral-500">
+                      Último Treino
+                    </div>
+                    <div className="text-lg font-extrabold text-[#111111]">
+                      {lastCompleted.avgForceN} N
+                    </div>
+                    <div className="text-[10.5px] text-neutral-500">
+                      {lastCompleted.totalStrikes} golpes
+                    </div>
+                  </div>
+                  <div className="bg-neutral-50 border border-[#dc2626] rounded-xl p-3">
+                    <div className="text-[10px] font-bold uppercase text-neutral-500">
+                      Precisão Final
+                    </div>
+                    <div className="text-lg font-extrabold text-[#dc2626]">
+                      {lastCompleted.precisionPct}%
+                    </div>
+                    <div className="text-[10.5px] text-neutral-500">
+                      {lastCompleted.avgResponseMs} ms resp.
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="bg-neutral-50 border border-neutral-200 rounded-2xl p-4">
                 <div className="text-[10px] font-bold uppercase text-neutral-500 mb-3">
                   Precisão (%)
                 </div>
-                <div className="flex items-end gap-2.5 h-36 pt-4 border-b border-neutral-300">
+                <div className="flex items-end gap-2.5 h-32 pt-4 border-b border-neutral-300">
                   {history.map((val, idx) => {
                     const isLast = idx === history.length - 1;
                     return (
@@ -350,7 +442,7 @@ export default function AlunoPage() {
                           className={`w-full rounded-t-md ${
                             isLast ? "bg-[#dc2626]" : "bg-[#111111]"
                           }`}
-                          style={{ height: `${Math.max(20, val)}px` }}
+                          style={{ height: `${Math.max(20, val * 0.9)}px` }}
                         />
                         <span className="text-[10px] text-neutral-500 pb-1">
                           {isLast ? "Hoje" : `S${idx + 1}`}
@@ -372,6 +464,14 @@ export default function AlunoPage() {
                   Com precisão acima de 90%, o sistema liberou ritmo 85% + cotovelada.
                 </p>
               </div>
+
+              <button
+                type="button"
+                onClick={applyCombo05}
+                className="mt-auto w-full py-3.5 rounded-xl bg-[#dc2626] text-white font-bold text-xs hover:bg-red-700 transition cursor-pointer"
+              >
+                Aplicar Combo 05 na Próxima Aula
+              </button>
             </div>
           )}
         </div>
@@ -389,7 +489,10 @@ export default function AlunoPage() {
             <button
               key={id}
               type="button"
-              onClick={() => setStep(id)}
+              onClick={() => {
+                setStep(id);
+                if (id === "evolucao" || id === "agendar") loadState();
+              }}
               className={`py-3.5 text-center transition cursor-pointer ${
                 step === id ? "text-[#dc2626] border-t-2 border-[#dc2626]" : "text-neutral-500"
               }`}
@@ -398,6 +501,44 @@ export default function AlunoPage() {
             </button>
           ))}
         </nav>
+
+        {/* QR Code Modal */}
+        {qrOpen && (
+          <div className="absolute inset-0 bg-black/60 flex items-center justify-center p-5 z-20">
+            <div className="bg-white rounded-2xl p-5 w-full shadow-2xl">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-extrabold text-[#111111]">
+                  Leitura Rápida (Totem)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setQrOpen(false)}
+                  className="text-neutral-400 hover:text-[#111111] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-neutral-500 mb-3">
+                Selecione o perfil simulado para autenticar instantaneamente:
+              </p>
+              <div className="space-y-2">
+                {allStudents.map((stu) => (
+                  <button
+                    key={stu.id}
+                    type="button"
+                    onClick={() => loginWithEmail(stu.email)}
+                    className="w-full text-left p-3 rounded-xl border border-neutral-200 hover:border-[#dc2626] transition cursor-pointer"
+                  >
+                    <div className="text-xs font-bold text-[#111111]">{stu.name}</div>
+                    <div className="text-[11px] text-neutral-500">
+                      {stu.modality} • {stu.level}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { Play, RotateCcw, Square } from "lucide-react";
 import { apiFetch, WS_URL } from "@/lib/api";
 
 interface TrainingSession {
   id: string;
+  studentId: string;
   studentName: string;
   stationId: string;
   combo: string;
@@ -23,6 +25,7 @@ export default function TotemPage() {
   const [session, setSession] = useState<TrainingSession | null>(null);
   const [activeTarget, setActiveTarget] = useState<"ESQ" | "DIR">("ESQ");
   const [secondsLeft, setSecondsLeft] = useState(102);
+  const [autoSim, setAutoSim] = useState(false);
   const [lastHit, setLastHit] = useState<{ esq: number; dir: number }>({ esq: 468, dir: 412 });
 
   useEffect(() => {
@@ -37,6 +40,7 @@ export default function TotemPage() {
         setSession(msg.payload.activeSession);
       } else if (msg.event === "SESSION_STARTED") {
         setSession(msg.payload.session);
+        setSecondsLeft((msg.payload.session.roundMinutes ?? 3) * 60);
       } else if (msg.event === "STRIKE_RECORDED") {
         setSession(msg.payload.session);
         if (msg.payload.target === "ESQ") {
@@ -47,6 +51,9 @@ export default function TotemPage() {
         setActiveTarget(msg.payload.target === "ESQ" ? "DIR" : "ESQ");
       } else if (msg.event === "SESSION_CONTROLLED") {
         setSession(msg.payload.session);
+        if (msg.payload.session.status !== "RUNNING") {
+          setAutoSim(false);
+        }
       }
     };
     return () => ws.close();
@@ -60,6 +67,14 @@ export default function TotemPage() {
     return () => clearInterval(t);
   }, [session?.status]);
 
+  useEffect(() => {
+    if (!autoSim || !session || session.status !== "RUNNING") return;
+    const t = setInterval(() => {
+      sendStrike(activeTarget);
+    }, 1200);
+    return () => clearInterval(t);
+  }, [autoSim, session?.status, activeTarget]);
+
   async function sendStrike(target: "ESQ" | "DIR") {
     try {
       await apiFetch("/api/sessions/strike", {
@@ -67,7 +82,7 @@ export default function TotemPage() {
         body: JSON.stringify({ target }),
       });
     } catch {
-      // ignora se pausado
+      // ignore
     }
   }
 
@@ -78,6 +93,34 @@ export default function TotemPage() {
         body: JSON.stringify({ action }),
       });
       setSession(res.session);
+      if (action !== "RESUME") setAutoSim(false);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleRestartSession() {
+    try {
+      // Libera a estacao caso tenha parado por emergencia
+      if (session?.stationId) {
+        await apiFetch(`/api/stations/${session.stationId}/status`, {
+          method: "POST",
+          body: JSON.stringify({ status: "AVAILABLE" }),
+        });
+      }
+      const res = await apiFetch<{ session: TrainingSession }>("/api/sessions/start", {
+        method: "POST",
+        body: JSON.stringify({
+          studentId: session?.studentId ?? "stu-andre",
+          stationId: session?.stationId ?? "EST-02",
+          combo: session?.combo ?? "Combo 04 — Jab, Direto, Cruzado + Esquiva",
+          speedPct: session?.speedPct ?? 75,
+          rounds: session?.rounds ?? 3,
+          roundMinutes: session?.roundMinutes ?? 3,
+        }),
+      });
+      setSession(res.session);
+      setSecondsLeft(180);
     } catch {
       // ignore
     }
@@ -92,7 +135,7 @@ export default function TotemPage() {
     <div className="min-h-screen bg-[#0b0b0c] text-white flex flex-col p-6">
       <div className="max-w-6xl w-full mx-auto flex-1 flex flex-col bg-[#111113] border border-neutral-800 rounded-3xl overflow-hidden">
         {/* Header */}
-        <header className="px-7 py-4 border-b border-neutral-800 flex items-center justify-between">
+        <header className="px-7 py-4 border-b border-neutral-800 flex flex-wrap gap-3 items-center justify-between">
           <div>
             <h1 className="text-lg font-extrabold tracking-tight">
               {session?.stationId ?? "Estação #02"} — Treino em Andamento
@@ -102,6 +145,21 @@ export default function TotemPage() {
             </p>
           </div>
           <div className="flex items-center gap-3">
+            {!isStopped && (
+              <button
+                type="button"
+                disabled={isPaused}
+                onClick={() => setAutoSim((v) => !v)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold border flex items-center gap-1.5 transition cursor-pointer ${
+                  autoSim
+                    ? "bg-[#dc2626] border-[#dc2626] text-white"
+                    : "bg-[#1c1c1e] border-neutral-700 text-neutral-200 hover:border-white"
+                }`}
+              >
+                {autoSim ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                {autoSim ? "Parar Simulação" : "Simular Robô (Auto)"}
+              </button>
+            )}
             <span className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#1c1c1e] border border-[#dc2626] flex items-center gap-2">
               <span className="text-[#dc2626]">●</span>
               {session?.status === "RUNNING"
@@ -130,7 +188,7 @@ export default function TotemPage() {
               <div className="text-xs font-extrabold uppercase tracking-widest text-[#dc2626]">
                 Round 2 de {session?.rounds ?? 3} • Velocidade {session?.speedPct ?? 75}%
               </div>
-              <div className="text-6xl font-black tracking-wider my-2">
+              <div className="text-6xl font-extrabold tracking-wider my-2">
                 {mm}:{ss}
               </div>
               <div className="flex flex-wrap justify-center gap-2 mt-3">
@@ -154,8 +212,8 @@ export default function TotemPage() {
                 type="button"
                 disabled={isPaused || isStopped}
                 onClick={() => sendStrike("ESQ")}
-                className={`w-36 h-36 rounded-full border-4 flex flex-col items-center justify-center transition cursor-pointer ${
-                  activeTarget === "ESQ"
+                className={`w-36 h-36 rounded-full border-4 flex flex-col items-center justify-center transition cursor-pointer disabled:opacity-40 ${
+                  activeTarget === "ESQ" && !isStopped
                     ? "border-[#dc2626] bg-[#220a0a] shadow-[0_0_0_8px_rgba(220,38,38,0.18)]"
                     : "border-neutral-700 bg-[#141416]"
                 }`}
@@ -172,15 +230,15 @@ export default function TotemPage() {
                   {session?.stationId ?? "Estação #02"}
                 </div>
                 <div>Modo Manopla</div>
-                <div>Atuadores OK</div>
+                <div>{isStopped ? "Aguardando reinício" : "Atuadores OK"}</div>
               </div>
 
               <button
                 type="button"
                 disabled={isPaused || isStopped}
                 onClick={() => sendStrike("DIR")}
-                className={`w-36 h-36 rounded-full border-4 flex flex-col items-center justify-center transition cursor-pointer ${
-                  activeTarget === "DIR"
+                className={`w-36 h-36 rounded-full border-4 flex flex-col items-center justify-center transition cursor-pointer disabled:opacity-40 ${
+                  activeTarget === "DIR" && !isStopped
                     ? "border-[#dc2626] bg-[#220a0a] shadow-[0_0_0_8px_rgba(220,38,38,0.18)]"
                     : "border-neutral-700 bg-[#141416]"
                 }`}
@@ -242,29 +300,48 @@ export default function TotemPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-[1fr_1fr_1.4fr] gap-3">
-              <button
-                type="button"
-                onClick={() => sendControl(isPaused ? "RESUME" : "PAUSE")}
-                className="py-4 rounded-xl bg-white text-[#111111] font-bold text-sm hover:bg-neutral-200 transition cursor-pointer"
-              >
-                {isPaused ? "Retomar" : "Pausar"}
-              </button>
-              <button
-                type="button"
-                onClick={() => sendControl("FINISH")}
-                className="py-4 rounded-xl bg-[#1c1c1e] border border-neutral-700 text-white font-bold text-sm hover:bg-neutral-800 transition cursor-pointer"
-              >
-                Encerrar
-              </button>
-              <button
-                type="button"
-                onClick={() => sendControl("EMERGENCY_STOP")}
-                className="py-4 rounded-xl bg-[#dc2626] text-white font-extrabold text-sm hover:bg-red-700 transition cursor-pointer"
-              >
-                PARADA EMERGÊNCIA
-              </button>
-            </div>
+            {isStopped ? (
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={handleRestartSession}
+                  className="py-4 rounded-xl bg-[#dc2626] text-white font-extrabold text-sm flex items-center justify-center gap-2 hover:bg-red-700 transition cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Nova Sessão
+                </button>
+                <Link
+                  href="/aluno"
+                  className="py-4 rounded-xl bg-white text-[#111111] font-bold text-sm text-center hover:bg-neutral-200 transition"
+                >
+                  Ver Evolução no App →
+                </Link>
+              </div>
+            ) : (
+              <div className="grid grid-cols-[1fr_1fr_1.4fr] gap-3">
+                <button
+                  type="button"
+                  onClick={() => sendControl(isPaused ? "RESUME" : "PAUSE")}
+                  className="py-4 rounded-xl bg-white text-[#111111] font-bold text-sm hover:bg-neutral-200 transition cursor-pointer"
+                >
+                  {isPaused ? "Retomar" : "Pausar"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendControl("FINISH")}
+                  className="py-4 rounded-xl bg-[#1c1c1e] border border-neutral-700 text-white font-bold text-sm hover:bg-neutral-800 transition cursor-pointer"
+                >
+                  Encerrar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendControl("EMERGENCY_STOP")}
+                  className="py-4 rounded-xl bg-[#dc2626] text-white font-extrabold text-sm hover:bg-red-700 transition cursor-pointer"
+                >
+                  PARADA EMERGÊNCIA
+                </button>
+              </div>
+            )}
           </section>
         </div>
       </div>

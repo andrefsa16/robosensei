@@ -1,6 +1,12 @@
 export type StationStatus = "AVAILABLE" | "IN_TRAINING" | "MAINTENANCE" | "PAUSED";
 export type SessionStatus = "RUNNING" | "PAUSED" | "COMPLETED" | "EMERGENCY_STOP";
 
+export interface GuidanceNote {
+  id: string;
+  note: string;
+  createdAt: string;
+}
+
 export interface Student {
   id: string;
   name: string;
@@ -11,6 +17,8 @@ export interface Student {
   weeklyFrequency: number;
   avgPrecision: number;
   history: number[];
+  isCertifiedHolder: boolean;
+  guidanceNotes: GuidanceNote[];
 }
 
 export interface ClassSlot {
