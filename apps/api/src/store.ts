@@ -106,9 +106,12 @@ const initialData: DatabaseState = {
     {
       id: "EST-03",
       name: "Estação #03",
-      status: "AVAILABLE",
+      status: "ATTENTION",
       cycles: 1940,
       maxCycles: 5000,
+      studentName: "Mariana S.",
+      comboName: "Força acima do limite",
+      precision: 64,
     },
     {
       id: "EST-04",
@@ -138,14 +141,32 @@ const initialData: DatabaseState = {
   completedSessions: [],
   alerts: [
     {
+      id: "alt-force-03",
+      type: "FORCE_LIMIT",
+      title: "Força acima do limite — Estação #03",
+      message: "Pico de impacto acima do limite seguro registrado no round atual.",
+      resolved: false,
+      actionLabel: "Verificar Estação",
+      stationId: "EST-03",
+    },
+    {
       id: "alt-hw-04",
       type: "HARDWARE",
-      title: "Manutenção — Estação #04",
+      title: "Manutenção necessária — Estação #04",
       message:
-        "Limite de 5.000 ciclos atingido. Bloqueio preventivo recomendado antes da próxima aula.",
+        "Manopla direita atingiu 5.000 ciclos. Bloqueio preventivo recomendado antes da próxima aula.",
       resolved: false,
       actionLabel: "Confirmar Bloqueio",
       stationId: "EST-04",
+    },
+    {
+      id: "alt-sensor-02",
+      type: "SENSOR",
+      title: "Sensor reconectado — Estação #02",
+      message: "Sensor de impacto ficou offline brevemente e reconectou há 2 min.",
+      resolved: false,
+      actionLabel: "Ciente",
+      stationId: "EST-02",
     },
     {
       id: "alt-ret-mariana",

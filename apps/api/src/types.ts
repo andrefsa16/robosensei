@@ -1,4 +1,4 @@
-export type StationStatus = "AVAILABLE" | "IN_TRAINING" | "MAINTENANCE" | "PAUSED";
+export type StationStatus = "AVAILABLE" | "IN_TRAINING" | "ATTENTION" | "MAINTENANCE" | "PAUSED";
 export type SessionStatus = "RUNNING" | "PAUSED" | "COMPLETED" | "EMERGENCY_STOP";
 
 export interface GuidanceNote {
@@ -62,7 +62,7 @@ export interface TrainingSession {
 
 export interface Alert {
   id: string;
-  type: "HARDWARE" | "RETENTION";
+  type: "HARDWARE" | "RETENTION" | "FORCE_LIMIT" | "SENSOR";
   title: string;
   message: string;
   resolved: boolean;

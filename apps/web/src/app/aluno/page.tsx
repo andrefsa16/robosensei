@@ -42,7 +42,11 @@ type Step = "login" | "agendar" | "configurar" | "evolucao";
 
 export default function AlunoPage() {
   const [step, setStep] = useState<Step>("login");
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("andre.fernandes@ct-luta.com.br");
+  const [password, setPassword] = useState("12345678");
+  const [confirmPassword, setConfirmPassword] = useState("12345678");
   const [student, setStudent] = useState<Student | null>(null);
   const [allStudents, setAllStudents] = useState<Student[]>([]);
   const [slots, setSlots] = useState<ClassSlot[]>([]);
@@ -113,6 +117,30 @@ export default function AlunoPage() {
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
+    if (authMode === "register") {
+      setError(null);
+      if (password.length < 4) {
+        setError("A senha deve ter pelo menos 4 caracteres.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("As senhas não conferem.");
+        return;
+      }
+      try {
+        const res = await apiFetch<{ student: Student }>("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({ name: fullName, email }),
+        });
+        setStudent(res.student);
+        setAuthMode("login");
+        showFeedback("Conta criada com sucesso! Matrícula validada.");
+        setStep("agendar");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Erro ao criar conta");
+      }
+      return;
+    }
     await loginWithEmail(email);
   }
 
@@ -225,29 +253,82 @@ export default function AlunoPage() {
                 </p>
               </div>
 
-              <div className="bg-neutral-50 border border-neutral-200 rounded-2xl p-4 flex flex-col gap-3">
+              <div className="bg-neutral-50 border border-neutral-200 rounded-2xl p-4 flex flex-col gap-2.5">
+                {authMode === "register" && (
+                  <>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                      Nome completo
+                    </label>
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Ex: Ana Souza"
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#dc2626]"
+                    />
+                  </>
+                )}
                 <label className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-                  E-mail do Aluno
+                  E-mail
                 </label>
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#dc2626]"
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#dc2626]"
                 />
+                <label className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  Senha
+                </label>
                 <input
                   type="password"
-                  defaultValue="12345678"
-                  className="w-full px-3 py-2.5 rounded-xl border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#dc2626]"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#dc2626]"
                 />
+                {authMode === "register" && (
+                  <>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                      Confirme a senha
+                    </label>
+                    <input
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#dc2626]"
+                    />
+                  </>
+                )}
               </div>
 
               <button
                 type="submit"
-                className="w-full py-3.5 rounded-xl bg-[#dc2626] text-white font-bold text-sm hover:bg-red-700 transition cursor-pointer"
+                className="w-full py-3 rounded-xl bg-[#dc2626] text-white font-bold text-sm hover:bg-red-700 transition cursor-pointer"
               >
-                Entrar no App
+                {authMode === "register" ? "Confirmar Cadastro" : "Entrar"}
               </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setAuthMode(authMode === "login" ? "register" : "login");
+                  }}
+                  className="py-2.5 rounded-xl bg-red-50 text-[#dc2626] border border-red-200 font-bold text-xs cursor-pointer hover:bg-red-100"
+                >
+                  {authMode === "login" ? "Criar conta" : "Já tenho conta"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    showFeedback(`Link de recuperação enviado para ${email || "seu e-mail"}.`)
+                  }
+                  className="py-2.5 rounded-xl border border-neutral-300 text-neutral-700 font-bold text-xs cursor-pointer hover:border-[#111111]"
+                >
+                  Esqueci minha senha
+                </button>
+              </div>
 
               <div className="flex items-center gap-3 text-[11px] text-neutral-400">
                 <div className="flex-1 h-px bg-neutral-200" />

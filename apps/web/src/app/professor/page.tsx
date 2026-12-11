@@ -14,7 +14,7 @@ interface GuidanceNote {
 interface Station {
   id: string;
   name: string;
-  status: "AVAILABLE" | "IN_TRAINING" | "MAINTENANCE" | "PAUSED";
+  status: "AVAILABLE" | "IN_TRAINING" | "ATTENTION" | "MAINTENANCE" | "PAUSED";
   cycles: number;
   maxCycles: number;
   studentName?: string;
@@ -47,7 +47,7 @@ interface ClassSlot {
 
 interface Alert {
   id: string;
-  type: "HARDWARE" | "RETENTION";
+  type: "HARDWARE" | "RETENTION" | "FORCE_LIMIT" | "SENSOR";
   title: string;
   message: string;
   resolved: boolean;
@@ -56,7 +56,24 @@ interface Alert {
   studentId?: string;
 }
 
-type NavTab = "monitoramento" | "desempenho" | "alertas" | "turmas" | "seguradores";
+interface ManagerIndicators {
+  occupancyPct: number;
+  totalEnrolled: number;
+  totalCapacity: number;
+  operationalStations: number;
+  totalStations: number;
+  openAlerts: number;
+  certifiedHolders: number;
+  statusOperacionalCT: string;
+}
+
+type NavTab =
+  | "monitoramento"
+  | "desempenho"
+  | "alertas"
+  | "turmas"
+  | "seguradores"
+  | "gestor";
 
 export default function ProfessorPage() {
   const [tab, setTab] = useState<NavTab>("monitoramento");
@@ -64,6 +81,7 @@ export default function ProfessorPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [slots, setSlots] = useState<ClassSlot[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [indicators, setIndicators] = useState<ManagerIndicators | null>(null);
   const [modalStudent, setModalStudent] = useState<Student | null>(null);
   const [modalMode, setModalMode] = useState<"history" | "guidance">("history");
   const [noteInput, setNoteInput] = useState("");
@@ -86,6 +104,8 @@ export default function ProfessorPage() {
       setStudents(data.students);
       setSlots(data.slots);
       setAlerts(data.alerts);
+      const ind = await apiFetch<ManagerIndicators>("/api/manager/indicators");
+      setIndicators(ind);
     } catch {
       // ignore
     }
@@ -220,6 +240,7 @@ export default function ProfessorPage() {
               ["alertas", `Alertas (${pendingAlerts})`],
               ["turmas", "Turmas e Vagas"],
               ["seguradores", "Seguradores"],
+              ["gestor", "Indicadores CT"],
             ] as [NavTab, string][]
           ).map(([id, label]) => (
             <button
@@ -256,6 +277,7 @@ export default function ProfessorPage() {
               {tab === "alertas" && "Central de Alertas"}
               {tab === "turmas" && "Turmas e Controle de Vagas"}
               {tab === "seguradores" && "Formação de Seguradores Manuais"}
+              {tab === "gestor" && "Indicadores Operacionais — Gestor do CT"}
             </h1>
             <p className="text-xs text-neutral-500">
               Visão geral em tempo real das estações, turmas e alunos
@@ -327,12 +349,15 @@ export default function ProfessorPage() {
                 <div className="grid sm:grid-cols-2 gap-3">
                   {stations.map((st) => {
                     const isWarn = st.status === "MAINTENANCE";
+                    const isAttention = st.status === "ATTENTION";
                     return (
                       <div
                         key={st.id}
                         className={`rounded-xl p-3.5 border flex flex-col justify-between gap-2.5 ${
                           isWarn
                             ? "border-[#dc2626] bg-red-50/70"
+                            : isAttention
+                            ? "border-[#111111] bg-neutral-100"
                             : "border-neutral-200 bg-neutral-50"
                         }`}
                       >
@@ -345,6 +370,8 @@ export default function ProfessorPage() {
                               className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
                                 isWarn
                                   ? "bg-[#dc2626] text-white"
+                                  : isAttention
+                                  ? "bg-red-50 text-[#dc2626] border border-red-200"
                                   : st.status === "IN_TRAINING"
                                   ? "bg-[#111111] text-white"
                                   : "bg-white text-neutral-600 border border-neutral-300"
@@ -352,6 +379,8 @@ export default function ProfessorPage() {
                             >
                               {st.status === "IN_TRAINING"
                                 ? "Em Treino"
+                                : st.status === "ATTENTION"
+                                ? "Em Atenção"
                                 : st.status === "MAINTENANCE"
                                 ? "Manutenção"
                                 : st.status === "PAUSED"
@@ -477,12 +506,18 @@ export default function ProfessorPage() {
                         <h3 className="text-xs font-bold text-[#111111]">{al.title}</h3>
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            al.type === "HARDWARE"
+                            al.type === "HARDWARE" || al.type === "FORCE_LIMIT"
                               ? "bg-[#dc2626] text-white"
                               : "border border-neutral-300 text-neutral-600"
                           }`}
                         >
-                          {al.type === "HARDWARE" ? "Hardware" : "Retenção"}
+                          {al.type === "HARDWARE"
+                            ? "Hardware"
+                            : al.type === "FORCE_LIMIT"
+                            ? "Força"
+                            : al.type === "SENSOR"
+                            ? "Sensor"
+                            : "Retenção"}
                         </span>
                       </div>
                       <p className="text-xs text-neutral-600 mt-1.5 leading-relaxed">
@@ -782,6 +817,60 @@ export default function ProfessorPage() {
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+        )}
+        {/* TAB 6: GESTOR DO CT */}
+        {tab === "gestor" && (
+          <div className="p-6 max-w-4xl space-y-5">
+            <div className="grid sm:grid-cols-4 gap-4">
+              <div className="bg-white border border-neutral-200 rounded-2xl p-5">
+                <div className="text-[10.5px] font-bold uppercase text-neutral-500">
+                  Status do CT
+                </div>
+                <div className="text-xl font-extrabold text-[#dc2626] mt-1.5">
+                  {indicators?.statusOperacionalCT ?? "OPERACIONAL"}
+                </div>
+              </div>
+              <div className="bg-white border border-neutral-200 rounded-2xl p-5">
+                <div className="text-[10.5px] font-bold uppercase text-neutral-500">
+                  Ocupação Geral
+                </div>
+                <div className="text-2xl font-extrabold text-[#111111] mt-1">
+                  {indicators?.occupancyPct ?? 86}%
+                </div>
+                <div className="text-xs text-neutral-500">
+                  {indicators?.totalEnrolled ?? 31} / {indicators?.totalCapacity ?? 36} vagas
+                </div>
+              </div>
+              <div className="bg-white border border-neutral-200 rounded-2xl p-5">
+                <div className="text-[10.5px] font-bold uppercase text-neutral-500">
+                  Estações Ativas
+                </div>
+                <div className="text-2xl font-extrabold text-[#111111] mt-1">
+                  {indicators?.operationalStations ?? activeStations} /{" "}
+                  {indicators?.totalStations ?? stations.length}
+                </div>
+              </div>
+              <div className="bg-white border border-neutral-200 rounded-2xl p-5">
+                <div className="text-[10.5px] font-bold uppercase text-neutral-500">
+                  Seguradores Certif.
+                </div>
+                <div className="text-2xl font-extrabold text-[#111111] mt-1">
+                  {indicators?.certifiedHolders ?? certifiedHolders}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white border border-neutral-200 rounded-2xl p-5">
+              <h2 className="text-sm font-extrabold text-[#111111]">
+                Resumo Executivo (Gestor do CT)
+              </h2>
+              <p className="text-xs text-neutral-600 mt-1.5 leading-relaxed">
+                Consolidação em tempo real da ocupação das turmas, disponibilidade do parque de
+                manoplas robóticas, alertas abertos ({pendingAlerts}) e capacidade de contingência
+                com seguradores humanos.
+              </p>
             </div>
           </div>
         )}

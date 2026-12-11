@@ -192,7 +192,7 @@ export default function TotemPage() {
                 {mm}:{ss}
               </div>
               <div className="flex flex-wrap justify-center gap-2 mt-3">
-                {["1. Jab", "2. Direto", "3. Cruzado Esq.", "4. Esquiva"].map((chip, i) => (
+                {["1. Jab", "2. Direto", "3. Cruzado Esq.", "4. Upper Dir."].map((chip, i) => (
                   <span
                     key={chip}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${

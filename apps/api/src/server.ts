@@ -60,6 +60,61 @@ app.post("/api/auth/login", (req, res) => {
   res.json({ student });
 });
 
+// Criar conta de aluno (valida cadastro e cria perfil ativo)
+app.post("/api/auth/register", (req, res) => {
+  const { name, email } = req.body as { name?: string; email?: string };
+  if (!email || !email.includes("@")) {
+    res.status(400).json({ error: "Informe um e-mail válido." });
+    return;
+  }
+  const existing = db.students.find((s) => s.email.toLowerCase() === email.toLowerCase());
+  if (existing) {
+    res.json({ student: existing });
+    return;
+  }
+  const displayName =
+    name && name.trim().length > 0
+      ? name.trim()
+      : email.split("@")[0].replace(/[._]/g, " ");
+  const newStudent = {
+    id: `stu-${Date.now()}`,
+    name: displayName,
+    email: email.trim().toLowerCase(),
+    level: "Iniciante",
+    modality: "Muay Thai / Boxe",
+    enrollmentActive: true,
+    weeklyFrequency: 1,
+    avgPrecision: 75,
+    history: [70, 72, 74, 75],
+    isCertifiedHolder: false,
+    guidanceNotes: [],
+  };
+  db.students.push(newStudent);
+  saveDb();
+  broadcast("STUDENTS_UPDATED", { students: db.students, alerts: db.alerts });
+  res.status(201).json({ student: newStudent });
+});
+
+// Indicadores operacionais para o Gestor do CT (BDD/IBD Nivel 0)
+app.get("/api/manager/indicators", (_req, res) => {
+  const totalEnrolled = db.slots.reduce((acc, s) => acc + s.enrolled, 0);
+  const totalCapacity = db.slots.reduce((acc, s) => acc + s.capacity, 0);
+  const operationalStations = db.stations.filter((s) => s.status !== "MAINTENANCE").length;
+  const openAlerts = db.alerts.filter((a) => !a.resolved).length;
+  const certifiedHolders = db.students.filter((s) => s.isCertifiedHolder).length;
+
+  res.json({
+    occupancyPct: totalCapacity > 0 ? Math.round((totalEnrolled / totalCapacity) * 100) : 0,
+    totalEnrolled,
+    totalCapacity,
+    operationalStations,
+    totalStations: db.stations.length,
+    openAlerts,
+    certifiedHolders,
+    statusOperacionalCT: openAlerts > 2 ? "ATENCAO" : "OPERACIONAL",
+  });
+});
+
 // Agendamento de turma com trava de lotacao e alocacao real de estacao
 app.post("/api/bookings", (req, res) => {
   const { slotId } = req.body as { slotId: string };
@@ -260,6 +315,23 @@ app.post("/api/sessions/strike", (req, res) => {
   if (station) {
     station.cycles += 1;
     station.precision = session.precisionPct;
+    if (f >= 490) {
+      station.status = "ATTENTION";
+      const existingForce = db.alerts.find(
+        (a) => a.type === "FORCE_LIMIT" && a.stationId === station.id && !a.resolved
+      );
+      if (!existingForce) {
+        db.alerts.unshift({
+          id: `alt-force-${Date.now()}`,
+          type: "FORCE_LIMIT",
+          title: `Força acima do limite — ${station.name}`,
+          message: `Pico de ${f} N registrado por ${session.studentName}.`,
+          resolved: false,
+          actionLabel: "Verificar Estação",
+          stationId: station.id,
+        });
+      }
+    }
   }
 
   saveDb();
@@ -270,6 +342,7 @@ app.post("/api/sessions/strike", (req, res) => {
     centerHit: hit,
     session,
     stations: db.stations,
+    alerts: db.alerts,
   });
 
   res.json({ session, strike: { target, forceN: f, responseMs: r, centerHit: hit } });
