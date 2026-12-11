@@ -1,0 +1,226 @@
+import http from "node:http";
+import express from "express";
+import cors from "cors";
+import { WebSocketServer, WebSocket } from "ws";
+import { db, saveDb } from "./store.js";
+import type { TrainingSession } from "./types.js";
+
+const PORT = Number(process.env.PORT ?? 3001);
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: "/ws" });
+
+function broadcast(event: string, payload: unknown): void {
+  const message = JSON.stringify({ event, payload, timestamp: new Date().toISOString() });
+  for (const client of wss.clients) {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(message);
+    }
+  }
+}
+
+wss.on("connection", (ws) => {
+  ws.send(
+    JSON.stringify({
+      event: "SYNC_STATE",
+      payload: {
+        activeSession: db.activeSession,
+        stations: db.stations,
+        alerts: db.alerts,
+      },
+    })
+  );
+});
+
+app.get("/health", (_req, res) => {
+  res.json({ ok: true, service: "robosensei-api" });
+});
+
+app.get("/api/state", (_req, res) => {
+  res.json(db);
+});
+
+// Login / validacao de matricula
+app.post("/api/auth/login", (req, res) => {
+  const { email } = req.body as { email?: string };
+  const student =
+    db.students.find((s) => s.email.toLowerCase() === String(email ?? "").toLowerCase()) ??
+    db.students[0];
+
+  if (!student.enrollmentActive) {
+    res.status(403).json({ error: "Matrícula inativa. Procure a recepção do CT." });
+    return;
+  }
+  res.json({ student });
+});
+
+// Agendamento de turma com trava de lotacao (12 vagas)
+app.post("/api/bookings", (req, res) => {
+  const { slotId } = req.body as { slotId: string };
+  const slot = db.slots.find((s) => s.id === slotId);
+  if (!slot) {
+    res.status(404).json({ error: "Turma não encontrada." });
+    return;
+  }
+  if (slot.enrolled >= slot.capacity) {
+    res.status(409).json({ error: "Turma lotada (limite máximo de 12 alunos atingido)." });
+    return;
+  }
+  slot.enrolled += 1;
+  saveDb();
+  broadcast("SLOT_UPDATED", slot);
+  res.json({ ok: true, slot });
+});
+
+// Iniciar sessao na estacao
+app.post("/api/sessions/start", (req, res) => {
+  const { studentId, stationId, combo, speedPct, rounds, roundMinutes } = req.body as {
+    studentId: string;
+    stationId?: string;
+    combo: string;
+    speedPct: number;
+    rounds: number;
+    roundMinutes: number;
+  };
+
+  const student = db.students.find((s) => s.id === studentId) ?? db.students[0];
+  const targetStationId = stationId ?? "EST-02";
+  const station = db.stations.find((st) => st.id === targetStationId);
+
+  if (!station || station.status === "MAINTENANCE") {
+    res.status(409).json({ error: "Estação indisponível ou em manutenção." });
+    return;
+  }
+
+  const session: TrainingSession = {
+    id: `S-${Math.floor(420 + Math.random() * 500)}`,
+    studentId: student.id,
+    studentName: student.name,
+    stationId: station.id,
+    combo,
+    speedPct,
+    rounds,
+    roundMinutes,
+    avgForceN: 420,
+    avgResponseMs: 270,
+    totalStrikes: 0,
+    precisionPct: 88,
+    status: "RUNNING",
+    startedAt: new Date().toISOString(),
+  };
+
+  station.status = "IN_TRAINING";
+  station.studentName = student.name.split(" ")[0] + " " + (student.name.split(" ")[1]?.[0] ?? "") + ".";
+  station.comboName = combo.split("—")[0].trim();
+  station.precision = session.precisionPct;
+
+  db.activeSession = session;
+  saveDb();
+  broadcast("SESSION_STARTED", { session, stations: db.stations });
+  res.json({ session });
+});
+
+// Registrar golpe (simulador IoT / totem)
+app.post("/api/sessions/strike", (req, res) => {
+  if (!db.activeSession || db.activeSession.status !== "RUNNING") {
+    res.status(400).json({ error: "Nenhuma sessão em execução." });
+    return;
+  }
+
+  const { target, forceN, responseMs, centerHit } = req.body as {
+    target: "ESQ" | "DIR";
+    forceN?: number;
+    responseMs?: number;
+    centerHit?: boolean;
+  };
+
+  const session = db.activeSession;
+  const f = forceN ?? Math.floor(390 + Math.random() * 110);
+  const r = responseMs ?? Math.floor(220 + Math.random() * 75);
+  const hit = centerHit ?? Math.random() > 0.12;
+
+  const n = session.totalStrikes;
+  session.avgForceN = Math.round((session.avgForceN * n + f) / (n + 1));
+  session.avgResponseMs = Math.round((session.avgResponseMs * n + r) / (n + 1));
+  session.totalStrikes += 1;
+  session.precisionPct = Math.min(
+    99,
+    Math.max(55, Math.round((session.precisionPct * n + (hit ? 100 : 60)) / (n + 1)))
+  );
+
+  const station = db.stations.find((st) => st.id === session.stationId);
+  if (station) {
+    station.cycles += 1;
+    station.precision = session.precisionPct;
+  }
+
+  saveDb();
+  broadcast("STRIKE_RECORDED", {
+    target,
+    forceN: f,
+    responseMs: r,
+    centerHit: hit,
+    session,
+    stations: db.stations,
+  });
+
+  res.json({ session, strike: { target, forceN: f, responseMs: r, centerHit: hit } });
+});
+
+// Pausar / Retomar / Encerrar / Emergencia
+app.post("/api/sessions/control", (req, res) => {
+  const { action } = req.body as { action: "PAUSE" | "RESUME" | "FINISH" | "EMERGENCY_STOP" };
+  if (!db.activeSession) {
+    res.status(400).json({ error: "Nenhuma sessão ativa." });
+    return;
+  }
+
+  const session = db.activeSession;
+  const station = db.stations.find((st) => st.id === session.stationId);
+
+  if (action === "PAUSE") {
+    session.status = "PAUSED";
+    if (station) station.status = "PAUSED";
+  } else if (action === "RESUME") {
+    session.status = "RUNNING";
+    if (station) station.status = "IN_TRAINING";
+  } else if (action === "FINISH" || action === "EMERGENCY_STOP") {
+    session.status = action === "FINISH" ? "COMPLETED" : "EMERGENCY_STOP";
+    db.completedSessions.unshift({ ...session });
+    const student = db.students.find((s) => s.id === session.studentId);
+    if (student && action === "FINISH") {
+      student.avgPrecision = session.precisionPct;
+      student.history = [...student.history.slice(-5), session.precisionPct];
+    }
+    if (station) {
+      station.status = action === "EMERGENCY_STOP" ? "MAINTENANCE" : "AVAILABLE";
+      station.studentName = undefined;
+      station.comboName = undefined;
+    }
+  }
+
+  saveDb();
+  broadcast("SESSION_CONTROLLED", { action, session, stations: db.stations });
+  res.json({ session, stations: db.stations });
+});
+
+// Resolver alerta no painel do professor
+app.post("/api/alerts/:id/resolve", (req, res) => {
+  const alert = db.alerts.find((a) => a.id === req.params.id);
+  if (!alert) {
+    res.status(404).json({ error: "Alerta não encontrado." });
+    return;
+  }
+  alert.resolved = true;
+  saveDb();
+  broadcast("ALERT_RESOLVED", alert);
+  res.json({ alert });
+});
+
+server.listen(PORT, () => {
+  console.log(`RoboSensei API rodando em http://localhost:${PORT}`);
+});

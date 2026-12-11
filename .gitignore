@@ -1,0 +1,9 @@
+node_modules/
+.next/
+dist/
+out/
+.env
+.env*.local
+apps/api/data/
+*.db
+*.log

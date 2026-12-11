@@ -1,0 +1,86 @@
+// Schema pronto para migracao futura para PostgreSQL / TimescaleDB ou SQLite
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Student {
+  id               String            @id @default(cuid())
+  name             String
+  email            String            @unique
+  level            String
+  modality         String
+  enrollmentActive Boolean           @default(true)
+  weeklyFrequency  Int               @default(3)
+  avgPrecision     Int               @default(75)
+  bookings         Booking[]
+  sessions         TrainingSession[]
+  alerts           Alert[]
+}
+
+model ClassSlot {
+  id         String    @id
+  time       String
+  title      String
+  instructor String
+  stationId  String?
+  enrolled   Int       @default(0)
+  capacity   Int       @default(12)
+  notes      String?
+  bookings   Booking[]
+}
+
+model Booking {
+  id        String    @id @default(cuid())
+  studentId String
+  slotId    String
+  createdAt DateTime  @default(now())
+  student   Student   @relation(fields: [studentId], references: [id])
+  slot      ClassSlot @relation(fields: [slotId], references: [id])
+}
+
+model Station {
+  id          String            @id
+  name        String
+  status      String            // AVAILABLE | IN_TRAINING | MAINTENANCE | PAUSED
+  cycles      Int               @default(0)
+  maxCycles   Int               @default(5000)
+  studentName String?
+  comboName   String?
+  precision   Int?
+  sessions    TrainingSession[]
+}
+
+model TrainingSession {
+  id             String   @id @default(cuid())
+  studentId      String
+  stationId      String
+  combo          String
+  speedPct       Int
+  rounds         Int
+  roundMinutes   Int
+  avgForceN      Int
+  avgResponseMs  Int
+  totalStrikes   Int
+  precisionPct   Int
+  status         String   // RUNNING | PAUSED | COMPLETED | EMERGENCY_STOP
+  createdAt      DateTime @default(now())
+  student        Student  @relation(fields: [studentId], references: [id])
+  station        Station  @relation(fields: [stationId], references: [id])
+}
+
+model Alert {
+  id        String   @id @default(cuid())
+  type      String   // HARDWARE | RETENTION
+  title     String
+  message   String
+  resolved  Boolean  @default(false)
+  studentId String?
+  student   Student? @relation(fields: [studentId], references: [id])
+  createdAt DateTime @default(now())
+}
