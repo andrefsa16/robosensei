@@ -59,9 +59,10 @@ const initialData: DatabaseState = {
       time: "18:00",
       title: "Boxe",
       instructor: "Prof. Lucas Dalton",
+      stationId: "EST-01",
       enrolled: 12,
       capacity: 12,
-      notes: "Estações ocupadas",
+      notes: "Estação #01",
     },
     {
       id: "slot-1930",
@@ -78,9 +79,10 @@ const initialData: DatabaseState = {
       time: "20:30",
       title: "Manopla Mista",
       instructor: "Prof. Gustavo Demonier",
+      stationId: "EST-03",
       enrolled: 10,
       capacity: 12,
-      notes: "Inclui prática em dupla com segurador",
+      notes: "Estação #03 • Prática em dupla",
     },
   ],
   stations: [

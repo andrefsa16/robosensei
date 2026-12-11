@@ -60,7 +60,7 @@ app.post("/api/auth/login", (req, res) => {
   res.json({ student });
 });
 
-// Agendamento de turma com trava de lotacao (12 vagas)
+// Agendamento de turma com trava de lotacao e alocacao real de estacao
 app.post("/api/bookings", (req, res) => {
   const { slotId } = req.body as { slotId: string };
   const slot = db.slots.find((s) => s.id === slotId);
@@ -72,10 +72,24 @@ app.post("/api/bookings", (req, res) => {
     res.status(409).json({ error: `Turma lotada (limite máximo de ${slot.capacity} alunos atingido).` });
     return;
   }
+
+  // Aloca a estacao vinculada a turma (ou primeira estacao operacional disponivel)
+  const fallbackMap: Record<string, string> = {
+    "slot-1800": "EST-01",
+    "slot-1930": "EST-02",
+    "slot-2030": "EST-03",
+  };
+  const preferredId = slot.stationId ?? fallbackMap[slot.id];
+  const allocatedStation =
+    db.stations.find((st) => st.id === preferredId && st.status !== "MAINTENANCE") ??
+    db.stations.find((st) => st.status === "AVAILABLE") ??
+    db.stations.find((st) => st.status !== "MAINTENANCE") ??
+    db.stations[0];
+
   slot.enrolled += 1;
   saveDb();
   broadcast("SLOT_UPDATED", { slot, slots: db.slots });
-  res.json({ ok: true, slot });
+  res.json({ ok: true, slot, station: allocatedStation });
 });
 
 // Ajustar turma (capacidade / vagas) no painel do professor

@@ -48,6 +48,11 @@ export default function AlunoPage() {
   const [slots, setSlots] = useState<ClassSlot[]>([]);
   const [lastCompleted, setLastCompleted] = useState<TrainingSession | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<string>("slot-1930");
+  const [bookedStation, setBookedStation] = useState<{ id: string; name: string }>({
+    id: "EST-02",
+    name: "Estação #02",
+  });
+  const [bookedSlotLabel, setBookedSlotLabel] = useState<string>("19:30 — Muay Thai Técnico");
   const [combo, setCombo] = useState("Combo 04 — Jab, Direto, Cruzado + Esquiva");
   const [speed, setSpeed] = useState(75);
   const [rounds, setRounds] = useState(3);
@@ -115,12 +120,20 @@ export default function AlunoPage() {
     setError(null);
     setFeedback(null);
     try {
-      await apiFetch("/api/bookings", {
+      const res = await apiFetch<{
+        slot: ClassSlot;
+        station: { id: string; name: string };
+      }>("/api/bookings", {
         method: "POST",
         body: JSON.stringify({ slotId: selectedSlot }),
       });
       await loadState();
-      showFeedback("Vaga confirmada! Estação #02 reservada.");
+      if (res.station) {
+        setBookedStation({ id: res.station.id, name: res.station.name });
+      }
+      const label = `${res.slot.time} — ${res.slot.title}`;
+      setBookedSlotLabel(label);
+      showFeedback(`Vaga confirmada em ${label}! ${res.station?.name ?? "Estação"} reservada.`);
       setStep("configurar");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao agendar");
@@ -135,14 +148,14 @@ export default function AlunoPage() {
         method: "POST",
         body: JSON.stringify({
           studentId: student?.id ?? "stu-andre",
-          stationId: "EST-02",
+          stationId: bookedStation.id,
           combo,
           speedPct: speed,
           rounds,
           roundMinutes: 3,
         }),
       });
-      showFeedback("Parâmetros enviados! Dirija-se ao Totem da Estação #02.");
+      showFeedback(`Parâmetros enviados! Dirija-se ao Totem da ${bookedStation.name}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao iniciar");
     }
@@ -314,7 +327,9 @@ export default function AlunoPage() {
             <div className="flex flex-col gap-3.5 flex-1">
               <div>
                 <h2 className="text-lg font-extrabold text-[#111111]">Configurar Treino</h2>
-                <p className="text-xs text-neutral-500">Estação Robô #02 • Conectada</p>
+                <p className="text-xs text-neutral-500">
+                  {bookedStation.name} • {bookedSlotLabel}
+                </p>
               </div>
 
               <div className="bg-neutral-50 border border-neutral-200 border-l-4 border-l-[#dc2626] rounded-2xl p-3.5">
@@ -382,7 +397,7 @@ export default function AlunoPage() {
                   onClick={handleStartTraining}
                   className="w-full py-3.5 rounded-xl bg-[#dc2626] text-white font-bold text-sm hover:bg-red-700 transition cursor-pointer"
                 >
-                  Iniciar Treino na Estação #02
+                  Iniciar Treino na {bookedStation.name}
                 </button>
                 <Link
                   href="/totem"
